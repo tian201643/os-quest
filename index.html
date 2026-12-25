@@ -268,6 +268,19 @@ input[type=number]:focus,input[type=text]:focus{border-color:var(--accent)}
 .fb.warn{color:#fde68a}
 .q.bad{border-color:#5c2a30;background:linear-gradient(180deg,#1c1214,#131a26)}
 
+/* ---------- 错题集 ---------- */
+.empty{padding:26px 16px;text-align:center;color:#8d9ab0;background:#0f1827;border:1px dashed #2a3d59;border-radius:12px;font-size:13.5px}
+.wq{background:var(--panel);border:1px solid var(--line);border-left:4px solid #b4444b;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.wq.show{border-left-color:#fbbf24}
+.wcnt{font-size:11.5px;color:#fca5a5;background:#2a1416;border:1px solid #5c2a30;border-radius:6px;padding:1px 8px;margin-left:auto}
+.wans{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin:6px 0 2px}
+.wbad{color:#fca5a5}
+.wgood{color:#86efac;font-weight:600}
+.wb-slot .q{margin:10px 0 4px;border-left:4px solid #38bdf8}
+.wb-slot .js-redo{display:none!important}
+.wq .wb-rev{margin-top:8px}
+.ct.bad{color:#fca5a5;font-weight:700}
+
 </style>
 </head>
 <body>
@@ -277,13 +290,14 @@ input[type=number]:focus,input[type=text]:focus{border-color:var(--accent)}
     <div class="rankrow"><b id="rank">新手上路</b><span id="xpnum">0/0 题</span></div>
     <div class="xpbar"><i id="xpbar"></i></div>
   </div>
-  <div class="tip">每一关：<b>读人话</b> → <b>玩实验室</b> → <b>刷题</b>（选择点选项、判断点 √/×、填空打词，<b>答对自动掌握</b>）。进度自动存在本机。</div>
+  <div class="tip">每一关：<b>读人话</b> → <b>玩实验室</b> → <b>刷题</b>（选择点选项、判断点 √/×、填空打词，<b>答对自动掌握</b>；<b>答错自动进错题集</b>）。进度存在本机。</div>
   <div class="nav" id="nav"></div>
   <div class="sideacts">
     <div class="sbtn" id="s-exam">🎲 模拟考 · 随机 10 题</div>
+    <div class="sbtn" id="s-wrong">📕 错题集</div>
     <div class="sbtn" id="s-cheat">📋 速查表（可打印）</div>
     <div class="sbtn" id="s-print">🖨️ 打印速查表</div>
-    <div class="sbtn danger" id="s-reset">↺ 清空进度</div>
+    <div class="sbtn danger" id="s-reset">↺ 清空进度与错题</div>
   </div>
 </aside>
 <main id="main">
@@ -298,6 +312,16 @@ input[type=number]:focus,input[type=text]:focus{border-color:var(--accent)}
       <span class="mini" id="ex-new" style="margin-left:auto">↺ 重新抽 10 题</span>
     </div>
     <div id="exam-list"></div>
+  </section>
+  <section class="view" id="view-wrong">
+    <div class="eyebrow">错题集</div>
+    <h1>📕 错题集 · 选择 / 判断 / 填空</h1>
+    <p class="lead">做错过的选择、判断、填空题会自动记到这里（记录错了几次、你上次选了什么）。「重做这道」答对后自动移出；看懂后也可以手动移出。点「看解析」直接看步骤和易错点。</p>
+    <div class="examtop">
+      <span class="sc" id="wb-stat">还没有错题。</span>
+      <span class="mini" id="wb-clear" style="margin-left:auto">🗑 清空错题集</span>
+    </div>
+    <div id="wrong-list"></div>
   </section>
   <section class="view cheat" id="view-cheat">
     <div class="eyebrow">考前速查</div>
@@ -320,10 +344,13 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
   PROBLEMS.forEach(function (p) { PMAP[p.id] = p; });
 
   const KEY = "os-exam-lab-v1";
-  let state = { done: {}, view: "level-1" };
+  let state = { done: {}, wrong: {}, view: "level-1" };
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.done) state = { done: s.done, view: s.view || state.view }; }
+    if (raw) {
+      const s = JSON.parse(raw);
+      state = { done: s.done || {}, wrong: s.wrong || {}, view: s.view || state.view };
+    }
   } catch (e) {}
   function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 
@@ -480,7 +507,18 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     );
   }
 
-  // ---------- 作答 / 判分 ----------
+  // ---------- 作答 / 判分 / 错题集 ----------
+  function recordWrong(p, last) {
+    if (!isObj(p)) return;
+    if (!state.wrong) state.wrong = {};
+    const w = state.wrong[p.id] || { n: 0, t: 0, last: "" };
+    w.n++; w.last = last || ""; w.t = Date.now();
+    state.wrong[p.id] = w;
+    save(); updSidebar();
+  }
+  function removeWrong(id) {
+    if (state.wrong && state.wrong[id]) { delete state.wrong[id]; save(); updSidebar(); }
+  }
   function afterSolve(card, p) {
     card.classList.add("got", "show");
     card.classList.remove("wrongtry");
@@ -494,27 +532,49 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     const L = LEVELS.filter(function (l) { return l.ids.indexOf(p.id) >= 0; })[0];
     const othersDone = L ? L.ids.every(function (x) { return x === p.id || state.done[x]; }) : false;
     state.done[p.id] = true;
+    const hadWrong = state.wrong && state.wrong[p.id];
+    removeWrong(p.id);
     afterSolve(card, p);
     if (L && othersDone) { confetti(); toast("🎉 第 " + L.id + " 关全部掌握！"); }
+    else if (hadWrong) toast("✅ 已从错题集移出");
   }
-  function handlePick(card, p, k, examMode) {
+  function pickText(p, k) {
+    if (p.type === "choice") return LETTERS[k] + ". " + p.opts[k];
+    return k === 1 ? "√ 正确" : "× 错误";
+  }
+  function handlePick(card, p, k, mode) {
     const optEl = $('.opt[data-k="' + k + '"]', card);
     if (!optEl || optEl.classList.contains("lock") || optEl.classList.contains("dead")) return;
-    if (k === RIGHT[p.id]) {
-      optEl.classList.add("right");
-      if (examMode) gradeExam(card, p, true); else solveCard(card, p);
-    } else if (examMode) {
-      optEl.classList.add("wrong");
-      gradeExam(card, p, false);
-    } else {
-      optEl.classList.add("wrong", "dead");
-      card.classList.add("wrongtry");
-      const fb = $("[data-fb]", card);
-      if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 不对，再选一次（提示：先看下面「一句话读懂」）"; }
-      const st = $(".st", card); if (st) st.textContent = "再想想";
+    const ok = k === RIGHT[p.id];
+    if (mode === "exam") {
+      if (ok) { optEl.classList.add("right"); gradeExam(card, p, true); }
+      else { optEl.classList.add("wrong"); recordWrong(p, pickText(p, k)); gradeExam(card, p, false, pickText(p, k)); }
+      return;
     }
+    if (mode === "wb") {
+      if (ok) {
+        optEl.classList.add("right");
+        const fb = $("[data-fb]", card); if (fb) { fb.className = "fb ok"; fb.textContent = "✅ 订正成功，已移出错题集"; }
+        state.done[p.id] = true; removeWrong(p.id); save();
+        setTimeout(function () { refreshCards(); buildWrong(); }, 900);
+      } else {
+        optEl.classList.add("wrong", "dead");
+        recordWrong(p, pickText(p, k));
+        const fb = $("[data-fb]", card); if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 还是不对，再想想（提示：看「一句话读懂」）"; }
+        const wq = card.closest(".wq"), wcn = wq ? $(".wcnt", wq) : null;
+        if (wcn && state.wrong[p.id]) wcn.textContent = "错 " + state.wrong[p.id].n + " 次";
+      }
+      return;
+    }
+    if (ok) { optEl.classList.add("right"); solveCard(card, p); return; }
+    optEl.classList.add("wrong", "dead");
+    card.classList.add("wrongtry");
+    recordWrong(p, pickText(p, k));
+    const fb = $("[data-fb]", card);
+    if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 不对，已记入错题集（可再选一次）"; }
+    const st = $(".st", card); if (st) st.textContent = "再想想";
   }
-  function handleCheck(card, p, examMode) {
+  function handleCheck(card, p, mode) {
     const inputs = $$(".blank", card);
     let allOk = true, anyEmpty = false;
     inputs.forEach(function (inp, i) {
@@ -527,16 +587,29 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     });
     const fb = $("[data-fb]", card);
     if (allOk) {
-      if (examMode) gradeExam(card, p, true); else solveCard(card, p);
+      if (mode === "exam") gradeExam(card, p, true);
+      else if (mode === "wb") {
+        if (fb) { fb.className = "fb ok"; fb.textContent = "✅ 订正成功，已移出错题集"; }
+        state.done[p.id] = true; removeWrong(p.id); save();
+        setTimeout(function () { refreshCards(); buildWrong(); }, 900);
+      } else solveCard(card, p);
       return;
     }
     if (anyEmpty) {
       if (fb) { fb.className = "fb warn"; fb.textContent = "先把空填上，再检查。"; }
       return;
     }
-    if (examMode) { gradeExam(card, p, false); return; }
+    const last = inputs.map(function (x) { return x.value; }).join(" / ");
+    recordWrong(p, last);
+    if (mode === "exam") { gradeExam(card, p, false, last); return; }
+    if (mode === "wb") {
+      if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 还是不对（红色空再改改）"; }
+      const wq = card.closest(".wq"), wcn = wq ? $(".wcnt", wq) : null;
+      if (wcn && state.wrong[p.id]) wcn.textContent = "错 " + state.wrong[p.id].n + " 次";
+      return;
+    }
     card.classList.add("wrongtry");
-    if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 有错：红色的空再改改（实在不会点「看解析」）。"; }
+    if (fb) { fb.className = "fb bad"; fb.textContent = "❌ 有错，已记入错题集：红色的空再改改。"; }
     const st = $(".st", card); if (st) st.textContent = "再想想";
   }
 
@@ -1310,6 +1383,10 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     ex.className = "navi"; ex.dataset.view = "exam";
     ex.innerHTML = '<span class="ic">🎲</span><span class="tt">模拟考（随机 10 题）</span><span class="ct">自测</span>';
     nav.appendChild(ex); SIDE_LINKS.push(ex);
+    const wb = document.createElement("div");
+    wb.className = "navi"; wb.dataset.view = "wrong";
+    wb.innerHTML = '<span class="ic">📕</span><span class="tt">错题集</span><span class="ct" id="wbct">0</span>';
+    nav.appendChild(wb); SIDE_LINKS.push(wb);
     const ch = document.createElement("div");
     ch.className = "navi"; ch.dataset.view = "cheat";
     ch.innerHTML = '<span class="ic">📋</span><span class="tt">考前速查表</span><span class="ct">打印</span>';
@@ -1320,10 +1397,11 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       show(it.dataset.view);
     });
     $("#s-exam").onclick = function () { show("exam"); };
+    $("#s-wrong").onclick = function () { show("wrong"); };
     $("#s-cheat").onclick = function () { show("cheat"); };
     $("#s-reset").onclick = function () {
-      if (!confirm("清空所有「我掌握了」的进度？")) return;
-      state.done = {}; save(); refreshCards(); updSidebar(); toast("进度已清空");
+      if (!confirm("清空所有「我掌握了」的进度和错题集？")) return;
+      state.done = {}; state.wrong = {}; save(); refreshCards(); buildWrong(); updSidebar(); toast("进度已清空");
     };
     $("#s-print").onclick = function () { window.print(); };
   }
@@ -1344,11 +1422,14 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     $("#rank").textContent = rank;
     $("#xpnum").textContent = done + "/" + total + " 题 · " + xp + " XP";
     $("#xpbar").style.width = Math.min(100, (done / total) * 100) + "%";
+    const wn = Object.keys(state.wrong || {}).length;
+    const wbct = $("#wbct");
+    if (wbct) { wbct.textContent = wn; wbct.className = "ct" + (wn ? " bad" : ""); }
     SIDE_LINKS.forEach(function (a) { a.classList.toggle("on", a.dataset.view === state.view); });
   }
 
   function refreshCards() {
-    $$("#main .q[data-id]:not(.examq)").forEach(function (c) {
+    $$("#main .q[data-id]:not(.examq):not(.wbq)").forEach(function (c) {
       const p = PMAP[c.dataset.id];
       const done = !!state.done[p.id];
       c.classList.toggle("got", done);
@@ -1393,6 +1474,7 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       if (L && LABS[L.lab]) currentLab = L.lab;
     }
     if (view === "exam") buildExam();
+    if (view === "wrong") buildWrong();
     if (view === "cheat") buildCheat();
     if (currentLab && LABS[currentLab] && LABS[currentLab].draw) {
       try { LABS[currentLab].draw(performance.now() / 1000); } catch (err) {}
@@ -1410,9 +1492,10 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       const card = optEl.closest(".q");
       const p = PMAP[card.dataset.eid || card.dataset.id];
       if (!p || !isObj(p)) return;
-      if (card.classList.contains("examq")) {
-        if (exam.graded[p.id] === undefined) handlePick(card, p, +optEl.dataset.k, true);
-      } else if (!state.done[p.id]) handlePick(card, p, +optEl.dataset.k, false);
+      const mode = card.classList.contains("examq") ? "exam" : (card.classList.contains("wbq") ? "wb" : "level");
+      if (mode === "exam") { if (exam.graded[p.id] === undefined) handlePick(card, p, +optEl.dataset.k, "exam"); }
+      else if (mode === "wb") handlePick(card, p, +optEl.dataset.k, "wb");
+      else if (!state.done[p.id]) handlePick(card, p, +optEl.dataset.k, "level");
       return;
     }
     // 题卡：重做（客观题）
@@ -1436,15 +1519,17 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       const card = cbtn.closest(".q");
       const p = PMAP[card.dataset.eid || card.dataset.id];
       if (!p) return;
-      if (card.classList.contains("examq")) { if (exam.graded[p.id] === undefined) handleCheck(card, p, true); }
-      else if (!state.done[p.id]) handleCheck(card, p, false);
+      const mode = card.classList.contains("examq") ? "exam" : (card.classList.contains("wbq") ? "wb" : "level");
+      if (mode === "exam") { if (exam.graded[p.id] === undefined) handleCheck(card, p, "exam"); }
+      else if (mode === "wb") handleCheck(card, p, "wb");
+      else if (!state.done[p.id]) handleCheck(card, p, "level");
       return;
     }
     // 模拟考：填空「我的答案也算对」
     cbtn = t.closest(".js-ex-fix");
     if (cbtn) {
       const card = cbtn.closest(".q"); const p = PMAP[card.dataset.eid];
-      if (p && exam.graded[p.id] === false) { cbtn.classList.add("hide"); gradeExam(card, p, true, true); }
+      if (p && exam.graded[p.id] === false) { cbtn.classList.add("hide"); gradeExam(card, p, true, null, true); }
       return;
     }
     // 题卡：看解析
@@ -1455,7 +1540,7 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       b.textContent = card.classList.contains("show") ? "收起解析" : "看解析";
       return;
     }
-    // 题卡：我掌握了
+    // 题卡：我掌握了（计算 / 简答）
     b = t.closest(".js-got");
     if (b) {
       const card = b.closest(".q"), id = card.dataset.id;
@@ -1464,10 +1549,43 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
         const L = LEVELS.filter(function (l) { return l.ids.indexOf(id) >= 0; })[0];
         const othersDone = L ? L.ids.every(function (x) { return x === id || state.done[x]; }) : false;
         state.done[id] = true;
-        // 本关刚好全亮（其余题此前已掌握）才庆祝
         if (L && othersDone) { confetti(); toast("🎉 第 " + L.id + " 关全部掌握！"); }
       }
       save(); refreshCards(); updSidebar();
+      return;
+    }
+    // 错题集：看解析 / 重做 / 移出 / 清空
+    b = t.closest(".js-wb-show");
+    if (b) {
+      const wq = b.closest(".wq");
+      wq.classList.toggle("show");
+      b.textContent = wq.classList.contains("show") ? "收起解析" : "看解析";
+      return;
+    }
+    b = t.closest(".js-wb-remove");
+    if (b) {
+      const wq = b.closest(".wq");
+      removeWrong(wq.dataset.wid);
+      buildWrong(); toast("已移出错题集");
+      return;
+    }
+    b = t.closest(".js-wb-redo");
+    if (b) {
+      const wq = b.closest(".wq"), id = wq.dataset.wid, p = PMAP[id];
+      if (!p) return;
+      const slot = $(".wb-slot", wq);
+      if (slot.dataset.open === "1") return;
+      slot.dataset.open = "1";
+      slot.innerHTML = pcard(p).replace('class="q obj"', 'class="q obj wbq"').replace('class="q obj essay"', 'class="q obj wbq"');
+      $(".wb-slot .q", wq).classList.remove("show");
+      b.textContent = "↺ 重做中…";
+      wq.classList.remove("show");
+      return;
+    }
+    if (t.closest("#wb-clear")) {
+      if (!Object.keys(state.wrong || {}).length) { toast("错题集已经是空的"); return; }
+      if (!confirm("清空错题集？")) return;
+      state.wrong = {}; save(); buildWrong(); updSidebar(); toast("错题集已清空");
       return;
     }
     // 实验室 pill
@@ -1507,9 +1625,10 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     const card = e.target.closest(".q");
     const p = PMAP[card.dataset.eid || card.dataset.id];
     if (!p) return;
-    if (card.classList.contains("examq")) {
-      if (exam.graded[p.id] === undefined) handleCheck(card, p, true);
-    } else if (!state.done[p.id]) handleCheck(card, p, false);
+    const mode = card.classList.contains("examq") ? "exam" : (card.classList.contains("wbq") ? "wb" : "level");
+    if (mode === "exam") { if (exam.graded[p.id] === undefined) handleCheck(card, p, "exam"); }
+    else if (mode === "wb") handleCheck(card, p, "wb");
+    else if (!state.done[p.id]) handleCheck(card, p, "level");
   });
 
   document.addEventListener("input", function (e) {
@@ -1575,20 +1694,21 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     $("#ex-right").textContent = exam.right;
     $("#ex-score").textContent = exam.right * 10;
   }
-  function gradeExam(card, p, ok, revised) {
+  function gradeExam(card, p, ok, last, revised) {
     const id = p.id, fb = $("[data-fb]", card);
     if (exam.graded[id] === true) return;
     if (exam.graded[id] === false && revised) {
       exam.graded[id] = true; exam.wrong--; exam.right++;
       card.classList.remove("bad"); card.classList.add("got");
       if (fb) { fb.className = "fb ok"; fb.textContent = "✅ 已记为答对"; }
+      removeWrong(id);
       const st0 = $(".st", card);
       if (st0) st0.textContent = "✓ 答对（已修正） · 第 " + id + " 题";
       updExamHead(); finishExamMaybe(); return;
     }
     if (exam.graded[id] !== undefined) return;
     exam.graded[id] = ok; exam.answered++;
-    if (ok) exam.right++; else exam.wrong++;
+    if (ok) { exam.right++; removeWrong(id); } else { exam.wrong++; }
     card.classList.add(ok ? "got" : "bad", "show", "graded");
     if (p.type === "fill") {
       $$(".blank", card).forEach(function (inp) { inp.readOnly = true; });
@@ -1598,13 +1718,13 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
       const r = RIGHT[p.id];
       $$(".opt[data-k]", card).forEach(function (o) {
         o.classList.add("lock");
-        if (+o.dataset.k === r) o.classList.remove("wrong");
-        if (+o.dataset.k === r) o.classList.add("right");
+        if (+o.dataset.k === r) { o.classList.remove("wrong"); o.classList.add("right"); }
+        else if (!ok && o.classList.contains("wrong")) o.classList.add("dead");
       });
     }
     if (fb) {
       fb.className = "fb " + (ok ? "ok" : "bad");
-      fb.textContent = ok ? "✅ 答对了 +10 分" : ("❌ 答错了，正确答案：" + answerText(p));
+      fb.textContent = ok ? "✅ 答对了 +10 分" : ("❌ 答错了，正确答案：" + answerText(p) + "（已记入错题集）");
     }
     const st = $(".st", card);
     if (st) st.textContent = (ok ? "✓ 答对" : "✗ 答错") + " · 第 " + id + " 题";
@@ -1616,10 +1736,45 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
     let res = $(".exam-res", host);
     if (exam.answered >= exam.items.length) {
       const txt = "本轮结束：答对 <b>" + exam.right + "/" + exam.items.length + "</b>，估分 <b>" + exam.right * 10 + "</b> 分。" +
-        (exam.right >= 9 ? "稳了，去背速查表吧。" : exam.right >= 6 ? "及格线以上，把答错的题回对应关卡点「看解析」。" : "别慌：先过一遍 7 个实验室，再回来抽题。");
+        (exam.right >= 9 ? "稳了，去背速查表吧。" : exam.right >= 6 ? "及格线以上，把答错的题去「错题集」重做一遍。" : "别慌：先过一遍 7 个实验室，再回来抽题。");
       if (!res) { res = document.createElement("div"); res.className = "exam-res"; host.appendChild(res); }
       res.innerHTML = txt;
     } else if (res) { res.remove(); }
+  }
+
+  // ---------- 错题集 ----------
+  function stemPlain(p) {
+    if (p.type === "fill") return p.q.replace(/_{3,}/g, " ____ ");
+    return p.q;
+  }
+  function buildWrong() {
+    const host = $("#wrong-list"); if (!host) return;
+    const w = state.wrong || {};
+    const ids = Object.keys(w).sort(function (a, b) { return (w[b].t || 0) - (w[a].t || 0); });
+    const cnt = { choice: 0, judge: 0, fill: 0 };
+    ids.forEach(function (id) { const p = PMAP[id]; if (p) cnt[p.type] = (cnt[p.type] || 0) + 1; });
+    $("#wb-stat").innerHTML = ids.length
+      ? "共 <b>" + ids.length + "</b> 题：选择 " + cnt.choice + " · 判断 " + cnt.judge + " · 填空 " + cnt.fill + " —— 重做答对后会自动移出；也可以手动移出。"
+      : "还没有错题。去各关做选择题/判断题/填空题，答错的会自动记到这里。";
+    if (!ids.length) {
+      host.innerHTML = '<div class="empty">🎉 错题集是空的。想练手就去「模拟考」抽 10 题，或者回各关刷题。</div>';
+      return;
+    }
+    host.innerHTML = ids.map(function (id) {
+      const p = PMAP[id]; if (!p) return "";
+      const it = w[id];
+      return '<div class="wq" data-wid="' + id + '">' +
+        '<div class="qh"><span class="no">' + p.id + '</span><span class="tag">' + p.tag + '</span>' +
+          '<span class="wcnt">错 ' + (it.n || 1) + " 次</span></div>" +
+        '<div class="qtext">' + stemPlain(p) + "</div>" +
+        '<div class="wans"><span class="wbad">你的答案：' + (it.last || "（未记录）") + '</span><span class="wgood">正确答案：' + answerText(p) + "</span></div>" +
+        '<div class="wb-slot"></div>' +
+        '<div class="qfoot"><span class="mini js-wb-show">看解析</span><span class="mini js-wb-redo">↺ 重做这道</span><span class="mini js-wb-remove">移出错题集</span></div>' +
+        '<div class="reveal wb-rev"><div class="steps"><ul class="steps">' + p.steps.map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul></div>" +
+          '<div class="ansline"><b>' + answerLabel(p) + "：</b>" + answerText(p) + "</div>" +
+          '<div class="err"><b>易错：</b>' + p.err + "</div></div>" +
+      "</div>";
+    }).join("");
   }
 
   // ---------- 速查表 ----------
@@ -1678,11 +1833,12 @@ window.__OSLAB__ = {"levels": [{"id": 1, "short": "概述", "icon": "🖥️", "
   // resize 防抖：无需重绘（每帧都会重画）
   // 初始状态
   refreshCards();
+  buildWrong();
   show(state.view);
   // 首次进入的引导
-  if (!state.done || Object.keys(state.done).length === 0) toast("从第 1 关开始：读人话 → 玩实验室 → 刷题 → 点「我掌握了」");
+  if (!Object.keys(state.done || {}).length && !Object.keys(state.wrong || {}).length) toast("从第 1 关开始：读人话 → 玩实验室 → 刷题（答对自动掌握，答错自动进错题集）");
 
-  window.__OSLAB_APP__ = { show: show, state: state, labs: LABS, bank: bank, phil: phil, lab5: lab5, lab6: lab6, lab7: lab7, lab3: lab3, get currentLab() { return currentLab; } };
+  window.__OSLAB_APP__ = { show: show, state: state, labs: LABS, bank: bank, phil: phil, lab5: lab5, lab6: lab6, lab7: lab7, lab3: lab3, buildWrong: buildWrong, get currentLab() { return currentLab; } };
 })();
 
 </script>
